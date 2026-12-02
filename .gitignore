@@ -6,7 +6,6 @@ local.el
 bookmarks
 *cache*
 elpa/
-elpaca/
 projects
 transient/
 var/

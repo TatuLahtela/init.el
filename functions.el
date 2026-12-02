@@ -37,26 +37,6 @@
   (interactive)
   (python-add-import (current-word)))
 
-(defun my-python-pytest-repeat ()
-  "Save all buffers and repeat test"
-  (interactive)
-  (projectile-save-project-buffers)
-  (python-pytest-repeat))
-(defun my-python-pytest-function ()
-  "Save all buffers and run current function"
-  (interactive)
-  (projectile-save-project-buffers)
-  (python-pytest-function (buffer-file-name)
-                          (python-pytest--current-defun)
-                          (transient-args 'python-pytest-dispatch)))
-
-(defun my-python-pytest-file ()
-  "Save all buffers and run current file"
-  (interactive)
-  (projectile-save-project-buffers)
-  (python-pytest-file (buffer-file-name)))
-
-
 (defun my-current-project-root ()
   (interactive)
   (vc-root-dir))
@@ -190,25 +170,6 @@ save it in `ffap-file-at-point-line-number' variable."
     (forward-line ffap-file-at-point-line-number)
     (setq ffap-file-at-point-line-number nil)))
 
-;; TODO This doesnt overried automatically
-(defun dap-python--pyenv-executable-find (command)
-    (executable-find command))
-
-(defun my-dap-delete-all-breakpoints()
-  (interactive)
-  (dap-breakpoint-delete-all))
-
-(defun replace-keywords-in-string (str replacements)
-  "Replace keywords in STR with their corresponding values from REPLACEMENTS.
-   REPLACEMENTS is a list of cons pairs where the car is the keyword
-   (without %( and )s) and the cdr is the replacement value."
-    (cl-reduce (lambda (result pair)
-               (let ((keyword (car pair))
-                     (replacement (cdr pair)))
-                 (replace-regexp-in-string (format "%%(%s)s" (regexp-quote keyword)) replacement result)))
-             replacements
-             :initial-value str))
-
 
 ;; LSP extras
 
@@ -234,18 +195,6 @@ save it in `ffap-file-at-point-line-number' variable."
                   (error "File not found. Not saved?"))))
       (chmod current-buffer (file-modes-symbolic-to-number "u+x" modes) )))
 
-(defun my-load-z-agenda ()
-  (interactive)
-  (org-agenda nil "a"))
-
-
-(defun my-homescreen ()
-  "Just load the agenda week view"
-  (interactive)
-  (my-load-z-agenda)
-  (delete-other-windows)
-)
-
 (defun my-rgrep-thing-selection-project (word)
   "Find WORD which defaults to symbol under cursor in current project"
   (interactive (list (read-string (format "Find word (default: %s): " (thing-at-point 'symbol))
@@ -253,15 +202,6 @@ save it in `ffap-file-at-point-line-number' variable."
   (let ((project-dir (my-current-project-root)))
     (if project-dir
         (rgrep word "*.*" project-dir))))
-
-
-(defun my-function-with-word-or-prompt ()
-  "An example function that uses the word under the cursor as its parameter, but prompts to edit it if needed."
-  (interactive
-   (let ((word (thing-at-point 'word)))
-     (list (read-string (format "Use word (default: %s): " word) nil nil word))))
-  (message "The word used is: %s" word))
-
 
 
 (defun my-sync-org-git (&optional predefined-answer)
@@ -285,14 +225,6 @@ save it in `ffap-file-at-point-line-number' variable."
     (when filename
       (kill-new filename)
       (message "Copied buffer file name '%s' to the clipboard." filename))))
-
-;;; AI
-
-;;(let ((ai-el (expand-file-name "ai.el" user-emacs-directory)))
-;;  (when (file-exists-p ai-el)
-;;    (load ai-el)))
-
-
 
 ;;; Gtasks
 ;; org-gtasks-accounts

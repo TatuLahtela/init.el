@@ -1,6 +1,6 @@
-;;; vanilla.el --- Alternate init without elpaca  -*- lexical-binding: t; no-byte-compile: t; eval: (outline-minor-mode 1); eval: (outline-hide-sublevels 1); -*-
+;;; init.el --- Emacs config  -*- lexical-binding: t; no-byte-compile: t; eval: (outline-minor-mode 1); eval: (outline-hide-sublevels 1); -*-
 ;;; Commentary:
-;;; Same config as init.el but using built-in package.el + use-package with MELPA.
+;;; Built-in package.el + use-package with MELPA.
 ;;; Requires Emacs 29+ (built-in use-package, package-vc for :vc installs).
 
 (setopt use-short-answers t)
@@ -30,16 +30,7 @@
 (global-set-key [f8]  'magit-status)
 (global-set-key [f12]  'org-capture)
 
-(global-set-key (kbd "C-c j j") 'my-avy-goto-line)
-(global-set-key (kbd "C-c j c") 'avy-goto-char-timer)
-(global-set-key (kbd "C-c j t") 'treemacs-select-window)
-(global-set-key (kbd "C-c j w") 'ace-window)
-(global-set-key (kbd "C-c j s") 'scratch)
-(global-set-key (kbd "C-c j g") 'goto-line)
-(global-set-key (kbd "C-c j n") 'flycheck-next-error)
-(global-set-key (kbd "C-c j e") 'next-error)
 (global-set-key (kbd "C-c b") 'bufler)
-(global-set-key (kbd "C-x b") 'switch-to-buffer)
 (global-set-key (kbd "M-z") 'zap-up-to-char)
 (global-set-key (kbd "C-ö") 'avy-goto-char-2)
 
@@ -67,10 +58,6 @@
 
 
 ;;; Theme and fonts
-
-(use-package catppuccin-theme
-  :defer t
-  :init (setq catppuccin-flavor 'mocha))
 
 (use-package doom-themes
   :custom
@@ -136,11 +123,6 @@
 
 (pixel-scroll-precision-mode t)
 
-;;; No bells
-
-(setq ring-bell-function 'ignore)
-(setq visible-bell t)
-
 ;;; Rainbow delimiters
 
 (use-package rainbow-delimiters
@@ -151,12 +133,9 @@
 
 ;;; Indentation guides
 
-(use-package outline-indent :defer t)
-
 (use-package indent-bars
   :commands indent-bars-mode
-  :hook ((yaml-mode . indent-bars-mode)
-         (yaml-ts-mode . indent-bars-mode)
+  :hook ((yaml-ts-mode . indent-bars-mode)
          (python-mode . indent-bars-mode)
          (python-ts-mode . indent-bars-mode))
   :custom
@@ -299,6 +278,7 @@
 (define-key my-jump-map (kbd "s") #'scratch)
 (define-key my-jump-map (kbd "g") #'goto-line)
 (define-key my-jump-map (kbd "n") #'flycheck-next-error)
+(define-key my-jump-map (kbd "e") #'next-error)
 (define-key my-jump-map (kbd "p") #'mc/edit-lines)
 
 
@@ -372,10 +352,7 @@
 
 ;;; RG and other file finding stuff
 
-(use-package rg
-  :defer t
-  :init
-  (setq xref-search-program 'ripgrep))
+(setq xref-search-program 'ripgrep)
 (use-package zoxide :defer t)
 
 
@@ -411,8 +388,6 @@ WINDOW defaults to the selected window."
 
 
 ;;; AI
-
-(use-package track-changes :defer t)
 
 ;; (use-package copilot
 ;;   :ensure nil
@@ -460,54 +435,9 @@ WINDOW defaults to the selected window."
         (capture-org-template "~/Org/capture.org")))
 
 
-;;; Swiper
+;;; Search in buffer
 
-(use-package swiper
-  :bind ("C-c s" . swiper))
-
-
-;;; EMAIL
-
-(use-package mu4e
-  :ensure nil
-  :defer t
-  :load-path "/usr/share/emacs/site-lisp/mu4e"
-  :config
-  (setq mail-user-agent 'mu4e-user-agent)
-  (setq mu4e-maildir "/home/lahtela/Mail/lahtela"
-        mu4e-get-mail-command "mbsync -a"
-        mu4e-update-interval 300
-        mu4e-attachment-dir  "~/Downloads"
-        mu4e-sent-messages-behavior 'sent)
-  (setq message-sendmail-f-is-evil t)
-  (setq mu4e-drafts-folder "/Drafts")
-  (setq mu4e-sent-folder   "/Sent")
-  (setq mu4e-trash-folder  "/Trash")
-  (setq mu4e-user-mail-address-list '("lahtela@iki.fi"))
-  (setq mu4e-maildir-shortcuts
-        '(("/INBOX" . ?i)))
-  (setq user-mail-address "lahtela@iki.fi"
-        user-full-name    "Tatu Lahtela")
-  (setq mu4e-change-filenames-when-moving t)
-  (setq mu4e-update-interval 300)
-  (setq sendmail-program (executable-find "msmtp")
-        send-mail-function 'smtpmail-send-it
-        message-sendmail-f-is-evil t
-        message-sendmail-extra-arguments '("--read-envelope-from")
-        message-send-mail-function 'message-send-mail-with-sendmail))
-
-(use-package mu4easy
-  :bind ("C-c u" . mu4e)
-  :config (mu4easy-mode)
-  :custom
-  (mu4easy-contexts '((mu4easy-context
-                       :c-name  "lahtela@iki.fi"
-                       :maildir "lahtela@iki.fi"
-                       :mail    "lahtela@iki.fi"
-                       :smtp    "mail.kapsi.fi"
-                       :sent-action delete))))
-
-(setq mu4e-get-mail-command "mbsync -a")
+(keymap-global-set "C-c s" #'consult-line)
 
 
 ;;; Swagger
@@ -536,10 +466,6 @@ WINDOW defaults to the selected window."
                            (set-frame-parameter frame 'fullscreen 'maximized))))))
 (add-hook 'window-size-change-functions #'my-ns-zoom-to-maximized)
 
-;;; yaml
-
-(use-package yaml-mode :mode "\\.ya?ml\\'")
-
 
 ;;; Casual Suite
 
@@ -552,7 +478,9 @@ WINDOW defaults to the selected window."
 
 ;;; Load all other lisps
 
-(load-file (concat user-emacs-directory "local.el"))
+(let ((local-el (expand-file-name "local.el" user-emacs-directory)))
+  (when (file-exists-p local-el)
+    (load-file local-el)))
 (load-file (concat user-emacs-directory "functions.el"))
 (load-file (concat user-emacs-directory "my-magit.el"))
 
@@ -569,7 +497,6 @@ WINDOW defaults to the selected window."
 
 (use-package agent-shell
   :config
-  (add-to-list 'exec-path "/home/lahtela/.nvm/versions/node/v25.6.0/bin/")
   (defvar my-agent-shell-map (make-sparse-keymap))
   (global-set-key (kbd "C-c a") my-agent-shell-map)
   (define-key my-agent-shell-map (kbd "r") #'agent-shell-restart)
