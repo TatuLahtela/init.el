@@ -274,3 +274,28 @@ save it in `ffap-file-at-point-line-number' variable."
       ;; --- Normal Save Logic ---
       ;; If not root/protected, just run the original function normally
       (apply orig-fun args))))
+
+;; Show the agent-shell session title in the header after the project name.
+(defun my/agent-shell-header-add-title (model)
+  (let ((title (ignore-errors (map-nested-elt (agent-shell--state) '(:session :title)))))
+    (if (and (stringp title) (not (string-empty-p title)))
+        (let ((model (copy-alist model)))
+          (setf (alist-get :project-name model)
+                (format "%s · %s" (alist-get :project-name model)
+                        (truncate-string-to-width title 40 nil nil "…")))
+          model)
+      model)))
+
+(with-eval-after-load 'agent-shell
+  (advice-add 'agent-shell--make-header-model :filter-return
+              #'my/agent-shell-header-add-title)
+  (add-hook 'agent-shell-mode-hook
+            (lambda ()
+              (let ((buf (current-buffer)))
+                (agent-shell-subscribe-to
+                 :shell-buffer buf
+                 :event 'session-title-changed
+                 :on-event (lambda (_)
+                             (when (buffer-live-p buf)
+                               (with-current-buffer buf
+                                 (agent-shell--update-header-and-mode-line)))))))))
