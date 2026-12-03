@@ -226,7 +226,7 @@
   (setq org-startup-indented nil)
   (setq org-enforce-todo-dependencies t)
   (setq org-agenda-files
-        (directory-files-recursively org-directory "\\.org$"))
+        (directory-files-recursively org-directory "\\`[^.].*\\.org\\'"))  ; skip .#lock files
   (setq org-refile-use-outline-path 'file)
   (setq org-refile-targets '((nil :maxlevel . 9)
                               (org-agenda-files :maxlevel . 9)))
