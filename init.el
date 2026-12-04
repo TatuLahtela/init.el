@@ -625,4 +625,11 @@ The entry is a cons (H . V), e.g. (left . top)."
 
 (use-package try :defer t)
 
+;;; Database
+
+;;(use-package pgmacs :defer t
+;;  :vc https://github.com/emarsden/pgmacs.git
+;;
+;;  )
+
 ;;; init.el ends here
