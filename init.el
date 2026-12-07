@@ -501,6 +501,7 @@ WINDOW defaults to the selected window."
   (global-set-key (kbd "C-c a") my-agent-shell-map)
   (define-key my-agent-shell-map (kbd "r") #'agent-shell-restart)
   (define-key my-agent-shell-map (kbd "f") #'agent-shell-insert-file)
+  (load-file (concat user-emacs-directory "ai.el"))
 )
 
 ;;; Agent ui

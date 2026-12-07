@@ -1,0 +1,377 @@
+;;; ai.el --- agent-shell permissions and notifications  -*- lexical-binding: t -*-
+;;
+;; Declarative auto-allow / auto-deny for agent-shell permission requests,
+;; plus spoken notifications when a session needs you.
+;;
+;; Adapted from jcubic's dotfiles (emacs/config/ai.el):
+;;   https://github.com/jcubic/dotfiles/blob/master/emacs/config/ai.el
+;; Changes from the original:
+;;   - own `my-agent-perm-' prefix (no clashes with agent-shell internals)
+;;   - matches on the tool call's rawInput (command / file_path / url) when
+;;     present, falling back to parsing the title
+;;   - strict default policy: read-only commands only, no `execute "*"'
+;;   - commands with substitution ($, `...`, <(...)), redirections or
+;;     write-capable flags are never auto-allowed
+;;   - any token that looks like a path (contains `/') is checked, and `cd'
+;;     inside a compound command moves the directory paths are resolved in
+;;   - notifications use `say' on macOS, spd-say / espeak-ng / espeak on Linux
+;;
+;; Debug: (setq my-agent-perm-debug t) and watch *Messages*.
+
+(require 'seq)
+(require 'map)
+(require 'subr-x)
+
+;;; ------------------------------------------------------------------------
+;;; Policy
+;;; ------------------------------------------------------------------------
+;;
+;; Kinds: read (also search), write (also edit), execute, fetch, mcp.
+;; Path patterns: "/" = session cwd, "//x" = literal absolute path /x,
+;;   "~/x" = home-relative.  Trailing "/" = directory (prefix match).
+;; Command / URL patterns: "*" = everything, trailing "*" = prefix,
+;;   otherwise exact.
+;; Order: deny (auto-reject) -> allow (auto-approve) -> dialog.
+;; A command that matches `ask' is only auto-allowed by a specific
+;; (non-"*") allow pattern.
+
+(defvar my-agent-perm-policy
+  '((allow
+     (read . ("/" "~/.emacs.d/" "~/.claude/" "//tmp/"))
+     (write . ("/" "//tmp/"))
+     (execute . ("pwd" "ls" "ls *" "cat *" "head *" "tail *" "wc *"
+                 "grep *" "rg *" "which *" "file *" "stat *" "diff *"
+                 "echo *" "tree" "tree *"
+                 "git status" "git status *" "git diff" "git diff *"
+                 "git log" "git log *" "git show" "git show *"
+                 "git blame *" "git rev-parse *" "git ls-files" "git ls-files *"
+                 "git grep *" "git remote -v"
+                 "git branch" "git branch -a" "git branch -v" "git branch -vv"
+                 "git branch --show-current"))
+     (mcp . ("agent-ui"))
+     (fetch . ()))
+    (deny
+     (execute . ()))
+    (ask
+     (execute . ("sudo *" "ssh *"))
+     (mcp . ())))
+  "Permission policy for `my-agent-perm-responder'.")
+
+(defvar my-agent-perm-debug nil
+  "When non-nil, log every permission check to *Messages*.")
+
+;;; ------------------------------------------------------------------------
+;;; Speech notifications (macOS + Linux)
+;;; ------------------------------------------------------------------------
+
+(defvar my-agent-speak-command
+  (cond ((and (eq system-type 'darwin) (executable-find "say")) '("say"))
+        ((executable-find "spd-say") '("spd-say"))
+        ((executable-find "espeak-ng") '("espeak-ng"))
+        ((executable-find "espeak") '("espeak")))
+  "Command (list of program and args) the message is appended to, or nil.")
+
+(defun my-agent-speak (msg)
+  "Speak MSG, or fall back to `message' when no speech command exists."
+  (if my-agent-speak-command
+      (apply #'start-process "agent-shell-speak" nil
+             (append my-agent-speak-command (list msg)))
+    (message "%s" msg)))
+
+(defun my-agent--buffer-focused-p (buffer)
+  "Non-nil if BUFFER is shown in a frame that has input focus."
+  (seq-some (lambda (frame)
+              (and (frame-focus-state frame)
+                   (get-buffer-window buffer frame)))
+            (frame-list)))
+
+(defun my-agent--session-name ()
+  (file-name-nondirectory (directory-file-name (agent-shell-cwd))))
+
+(defun my-agent-announce (fmt)
+  "Speak FMT (with %s = session dir) unless the current shell is in view."
+  (unless (my-agent--buffer-focused-p (current-buffer))
+    (my-agent-speak (format fmt (my-agent--session-name)))))
+
+(defun my-agent-subscribe-turn-complete ()
+  "Announce when this shell's turn completes."
+  (agent-shell-subscribe-to
+   :shell-buffer (current-buffer)
+   :event 'turn-complete
+   :on-event (lambda (_event) (my-agent-announce "Agent %s is done"))))
+
+(add-hook 'agent-shell-mode-hook #'my-agent-subscribe-turn-complete)
+
+;;; ------------------------------------------------------------------------
+;;; Shell parsing (quote- and heredoc-aware)
+;;; ------------------------------------------------------------------------
+
+(defconst my-agent-perm--token-re
+  "\\(?:\"[^\"\\\\]*\\(?:\\\\\\(?:.\\|\n\\)[^\"\\\\]*\\)*\"\\|'[^'\\\\]*\\(?:\\\\\\(?:.\\|\n\\)[^'\\\\]*\\)*'\\|`[^`\\\\]*\\(?:\\\\\\(?:.\\|\n\\)[^`\\\\]*\\)*`\\|\\(?:\\\\[[:space:]]\\|[^[:space:]]\\)\\)+"
+  "A shell token: a quoted string or a run of non-space characters.")
+
+(defconst my-agent-perm--quoted-re
+  "\\(?:\"[^\"\\\\]*\\(?:\\\\\\(?:.\\|\n\\)[^\"\\\\]*\\)*\"\\|'[^'\\\\]*\\(?:\\\\\\(?:.\\|\n\\)[^'\\\\]*\\)*'\\|`[^`\\\\]*\\(?:\\\\\\(?:.\\|\n\\)[^`\\\\]*\\)*`\\)"
+  "A double-, single- or back-quoted string.")
+
+(defconst my-agent-perm--heredoc-re
+  (concat "<<-?[ \t]*['\"]?"
+          "\\([A-Za-z_][A-Za-z0-9_]*\\)"
+          "['\"]?[^\n]*"
+          "\n\\(?:.\\|\n\\)*?"
+          "\n[ \t]*\\1[ \t]*$")
+  "A heredoc from its `<<' operator through the terminator line.")
+
+(defun my-agent-perm--strip-heredocs (command)
+  "Drop heredoc bodies from COMMAND, keeping the `<<DELIM' line."
+  (replace-regexp-in-string
+   my-agent-perm--heredoc-re
+   (lambda (m) (save-match-data (substring m 0 (string-match "\n" m))))
+   command t t))
+
+(defun my-agent-perm--mask (command re)
+  "Replace matches of RE in COMMAND with equal-length filler."
+  (replace-regexp-in-string
+   re (lambda (m) (save-match-data (make-string (length m) ?x)))
+   command t t))
+
+(defun my-agent-perm--tokenize (command)
+  "Split COMMAND into shell tokens, keeping quoted strings intact."
+  (let ((str (my-agent-perm--strip-heredocs command))
+        (re (concat "[[:space:]]*\\(" my-agent-perm--token-re "\\)"))
+        (start 0) tokens)
+    (while (and (< start (length str)) (string-match re str start))
+      (push (match-string 1 str) tokens)
+      (setq start (match-end 0)))
+    (nreverse tokens)))
+
+(defun my-agent-perm--split (command)
+  "Split COMMAND on ; && || | & and newlines outside quotes and heredocs."
+  (let* ((stripped (my-agent-perm--strip-heredocs command))
+         (masked (my-agent-perm--mask stripped my-agent-perm--quoted-re))
+         (start 0) (pos 0) subs)
+    (while (string-match "[;|&\n]+" masked pos)
+      (let ((mb (match-beginning 0)) (me (match-end 0)))
+        (let ((sub (string-trim (substring stripped start mb))))
+          (unless (string-empty-p sub) (push sub subs)))
+        (setq start me pos me)))
+    (let ((sub (string-trim (substring stripped start))))
+      (unless (string-empty-p sub) (push sub subs)))
+    (nreverse subs)))
+
+(defconst my-agent-perm--safe-redir-re
+  "[ \t]*[0-9]*>>?[ \t]*/dev/null\\|[ \t]*[0-9]*>&[0-9]"
+  "Redirections that cannot write files: to /dev/null or between fds.")
+
+(defun my-agent-perm--unsafe-p (command)
+  "Non-nil if COMMAND has constructs the pattern matcher cannot vet.
+That is: expansion/substitution ($, backticks, <(...), >(...)) outside
+single quotes, file redirections other than to /dev/null or between fds,
+and flags that make read-only tools write or run programs."
+  (let* ((stripped (my-agent-perm--strip-heredocs command))
+         (no-single (my-agent-perm--mask stripped "'[^']*'"))
+         (no-quotes (my-agent-perm--mask stripped my-agent-perm--quoted-re))
+         (no-safe-redirs
+          (replace-regexp-in-string
+           "<<-?[ \t]*['\"]?[A-Za-z_][A-Za-z0-9_]*['\"]?" ""
+           (replace-regexp-in-string my-agent-perm--safe-redir-re "" no-quotes))))
+    (or (string-match-p "[$`]\\|[<>](" no-single)
+        (string-match-p "[<>]" no-safe-redirs)
+        (string-match-p "\\(?:^\\|[[:space:]]\\)--\\(?:output\\|pre\\|ext-diff\\)\\b" no-quotes))))
+
+;;; ------------------------------------------------------------------------
+;;; Matching
+;;; ------------------------------------------------------------------------
+
+(defun my-agent-perm--patterns (permissions section kind)
+  (cdr (assq kind (cdr (assq section permissions)))))
+
+(defun my-agent-perm--path-match-p (path patterns cwd)
+  "Non-nil if PATH (absolute) is covered by one of PATTERNS.
+Symlinks are resolved on both sides."
+  (let ((true-path (file-truename path)))
+    (seq-some
+     (lambda (pattern)
+       (let* ((expanded (cond ((string= pattern "/") (file-name-as-directory cwd))
+                              ((string-prefix-p "//" pattern) (substring pattern 1))
+                              (t (expand-file-name pattern))))
+              (dir-p (string-suffix-p "/" expanded))
+              (true-pat (file-truename expanded)))
+         (if dir-p
+             (let ((dir (file-name-as-directory true-pat)))
+               (or (string-prefix-p dir (file-name-as-directory true-path))))
+           (string= (directory-file-name true-pat) true-path))))
+     patterns)))
+
+(defun my-agent-perm--normalize-git (command)
+  "Return COMMAND with a leading `git -C <path>' turned into `git'."
+  (if (string-match "\\`git[ \t]+-C[ \t]+\\S-+[ \t]+\\(.*\\)\\'" command)
+      (concat "git " (match-string 1 command))
+    command))
+
+(defun my-agent-perm--command-match-p (command patterns)
+  "Non-nil if single COMMAND (or URL) matches one of PATTERNS."
+  (let ((cmd (my-agent-perm--normalize-git (string-trim command))))
+    (seq-some
+     (lambda (pattern)
+       (cond ((string= pattern "*") t)
+             ((string-suffix-p "*" pattern)
+              (let ((prefix (substring pattern 0 -1)))
+                (or (string-prefix-p prefix cmd)
+                    (string= (string-trim-right prefix) cmd))))
+             (t (string= pattern cmd))))
+     patterns)))
+
+(defun my-agent-perm--command-paths (command dir)
+  "Paths referenced by COMMAND, expanded relative to DIR.
+A token counts as a path if it starts with ~, contains /, or is `..'.
+For `--opt=value' tokens, VALUE is checked.  Quoted tokens are skipped."
+  (let (paths)
+    (dolist (token (cdr (my-agent-perm--tokenize command)))
+      (let ((tok (if (string-match "\\`--?[A-Za-z][-A-Za-z0-9]*=\\(.+\\)" token)
+                     (match-string 1 token)
+                   token)))
+        (unless (or (memq (aref tok 0) '(?\" ?\' ?\`))
+                    (and (eq (aref tok 0) ?-) (eq tok token)))
+          (when (or (string-prefix-p "~" tok)
+                    (string-match-p "/" tok)
+                    (member tok '(".." ".")))
+            (push (expand-file-name tok dir) paths)))))
+    (nreverse paths)))
+
+(defun my-agent-perm--sub-command-allowed-p (cmd permissions)
+  "Non-nil if single CMD passes the allow/ask command patterns."
+  (let ((allow (my-agent-perm--patterns permissions 'allow 'execute))
+        (ask (my-agent-perm--patterns permissions 'ask 'execute)))
+    (if (my-agent-perm--command-match-p cmd ask)
+        (seq-some (lambda (p) (and (not (string= p "*"))
+                                   (my-agent-perm--command-match-p cmd (list p))))
+                  allow)
+      (my-agent-perm--command-match-p cmd allow))))
+
+(defun my-agent-perm--execute-allowed-p (command permissions cwd)
+  "Non-nil if every part of COMMAND is allowed and touches allowed paths.
+`cd DIR' changes the directory later relative paths are resolved in."
+  (let ((path-patterns (append (my-agent-perm--patterns permissions 'allow 'read)
+                               (my-agent-perm--patterns permissions 'allow 'write)))
+        (dir cwd))
+    (and (not (my-agent-perm--unsafe-p command))
+         (seq-every-p
+          (lambda (cmd)
+            (if (string-match "\\`cd\\(?:[ \t]+\\(\\S-+\\)\\)?[ \t]*\\'" cmd)
+                (let ((target (expand-file-name (or (match-string 1 cmd) "~") dir)))
+                  (when (my-agent-perm--path-match-p target path-patterns cwd)
+                    (setq dir target)))
+              (and (my-agent-perm--sub-command-allowed-p cmd permissions)
+                   (seq-every-p (lambda (p) (my-agent-perm--path-match-p p path-patterns cwd))
+                                (my-agent-perm--command-paths cmd dir)))))
+          (my-agent-perm--split
+           (replace-regexp-in-string my-agent-perm--safe-redir-re "" command))))))
+
+(defun my-agent-perm--deny-p (kind subject permissions cwd)
+  "Non-nil if a KIND request on SUBJECT matches a deny pattern."
+  (let ((deny (my-agent-perm--patterns permissions 'deny kind)))
+    (when deny
+      (pcase kind
+        ((or 'read 'write) (my-agent-perm--path-match-p subject deny cwd))
+        ('execute (seq-some (lambda (c) (my-agent-perm--command-match-p c deny))
+                            (my-agent-perm--split subject)))
+        ('fetch (my-agent-perm--command-match-p subject deny))
+        ('mcp (member subject deny))))))
+
+(defun my-agent-perm--allow-p (kind subject permissions cwd)
+  "Non-nil if a KIND request on SUBJECT should be auto-approved."
+  (let ((allow (my-agent-perm--patterns permissions 'allow kind))
+        (ask (my-agent-perm--patterns permissions 'ask kind)))
+    (pcase kind
+      ((or 'read 'write) (my-agent-perm--path-match-p subject allow cwd))
+      ('execute (my-agent-perm--execute-allowed-p subject permissions cwd))
+      ('mcp (and (not (member subject ask))
+                 (or (member "*" allow) (member subject allow))))
+      ('fetch (if (my-agent-perm--command-match-p subject ask)
+                  (seq-some (lambda (p) (and (not (string= p "*"))
+                                             (my-agent-perm--command-match-p subject (list p))))
+                            allow)
+                (my-agent-perm--command-match-p subject allow))))))
+
+;;; ------------------------------------------------------------------------
+;;; Request classification
+;;; ------------------------------------------------------------------------
+
+(defun my-agent-perm--strip-title (title)
+  "Remove surrounding backticks some agents put around command titles."
+  (if (string-match "\\``\\(.*\\)`\\'" title) (match-string 1 title) title))
+
+(defun my-agent-perm--classify (tool-call cwd)
+  "Return (KIND . SUBJECT) for TOOL-CALL, or nil if not handled.
+SUBJECT is an absolute path, a command, a URL or an MCP server name."
+  (let* ((kind (map-elt tool-call :kind))
+         (title (my-agent-perm--strip-title (or (map-elt tool-call :title) "")))
+         (raw (map-elt tool-call :raw-input))
+         (raw-get (lambda (&rest keys)
+                    (seq-some (lambda (k) (let ((v (map-elt raw k)))
+                                            (and (stringp v) (not (string-empty-p v)) v)))
+                              keys)))
+         (title-path (lambda ()
+                       (let ((p (if (string-match "\\`\\S-+ \\(.+\\)\\'" title)
+                                    (match-string 1 title)
+                                  title)))
+                         (expand-file-name p cwd)))))
+    (cond
+     ((string-match "\\`mcp__\\(.+?\\)__" title)
+      (cons 'mcp (match-string 1 title)))
+     ((member kind '("read" "search"))
+      (cons 'read (let ((p (funcall raw-get 'file_path 'path 'notebook_path)))
+                    (if p (expand-file-name p cwd)
+                      (if (equal kind "search") cwd (funcall title-path))))))
+     ((member kind '("edit" "write" "delete" "move"))
+      (cons 'write (let ((p (funcall raw-get 'file_path 'path 'notebook_path)))
+                     (if p (expand-file-name p cwd) (funcall title-path)))))
+     ((equal kind "execute")
+      (cons 'execute (or (funcall raw-get 'command) title)))
+     ((equal kind "fetch")
+      (cons 'fetch (or (funcall raw-get 'url)
+                       (if (string-match "\\`Fetch \\(.*\\)\\'" title)
+                           (match-string 1 title)
+                         title)))))))
+
+;;; ------------------------------------------------------------------------
+;;; Responder
+;;; ------------------------------------------------------------------------
+
+(defun my-agent-perm-make-responder (permissions)
+  "Return a responder for `agent-shell-permission-responder-function'."
+  (lambda (permission)
+    (let* ((tool-call (map-elt permission :tool-call))
+           (cwd (agent-shell-cwd))
+           (request (ignore-errors (my-agent-perm--classify tool-call cwd)))
+           (kind (car request))
+           (subject (cdr request))
+           (find-option (lambda (k)
+                          (seq-find (lambda (o) (equal (map-elt o :kind) k))
+                                    (map-elt permission :options))))
+           (decision (condition-case err
+                         (cond ((null request) nil)
+                               ((my-agent-perm--deny-p kind subject permissions cwd) 'deny)
+                               ((my-agent-perm--allow-p kind subject permissions cwd) 'allow))
+                       (error (message "agent permission check failed: %S" err) nil)))
+           (option (pcase decision
+                     ('deny (funcall find-option "reject_once"))
+                     ('allow (funcall find-option "allow_once")))))
+      (when my-agent-perm-debug
+        (message "agent permission: kind=%s title=%S -> %s %S => %s"
+                 (map-elt tool-call :kind) (map-elt tool-call :title)
+                 kind subject (or decision 'ask)))
+      (if option
+          (progn (funcall (map-elt permission :respond) (map-elt option :option-id))
+                 t)
+        (my-agent-announce "Agent %s needs permission")
+        nil))))
+
+(defun my-agent-perm-responder (permission)
+  "Responder using the current value of `my-agent-perm-policy'."
+  (funcall (my-agent-perm-make-responder my-agent-perm-policy) permission))
+
+(setq agent-shell-permission-responder-function #'my-agent-perm-responder)
+
+;;; ai.el ends here
