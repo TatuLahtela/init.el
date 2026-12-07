@@ -57,6 +57,46 @@
      (mcp . ())))
   "Permission policy for `my-agent-perm-responder'.")
 
+(defvar my-agent-perm-project-policies
+  '(("~/git/Helen/odl/"
+     (allow (execute . ("make" "make *"
+                        ". .venv/bin/activate" "source .venv/bin/activate"
+                        "pytest" "pytest *" ".venv/bin/pytest" ".venv/bin/pytest *"
+                        "python -m pytest" "python -m pytest *"
+                        "python3 -m pytest" "python3 -m pytest *"))))
+    ;; ("~/projects/my-node-app/"
+    ;;  (allow (execute . ("npm test" "npm run lint" "npx tsc *"))
+    ;;         (fetch . ("https://registry.npmjs.org/*"))))
+    )
+  "Extra rules per project: alist of (DIR . POLICY).
+POLICY has the same shape as `my-agent-perm-policy'.  Every entry
+whose DIR contains the session directory has its pattern lists
+appended to the base policy (so it can add allows, denies and asks,
+not remove base ones).  Kept here, not in the project, so a repo
+cannot grant itself permissions.")
+
+(defun my-agent-perm--merge (base extra)
+  "Return BASE policy with EXTRA's pattern lists appended."
+  (let ((result (copy-tree base)))
+    (pcase-dolist (`(,section . ,kinds) extra)
+      (let ((sec (or (assq section result)
+                     (car (push (list section) result)))))
+        (pcase-dolist (`(,kind . ,patterns) kinds)
+          (let ((cell (assq kind (cdr sec))))
+            (if cell
+                (setcdr cell (append (cdr cell) patterns))
+              (setcdr sec (cons (cons kind patterns) (cdr sec))))))))
+    result))
+
+(defun my-agent-perm-effective-policy (cwd)
+  "Base policy merged with every project policy covering CWD."
+  (let ((policy my-agent-perm-policy)
+        (dir (file-name-as-directory (file-truename cwd))))
+    (pcase-dolist (`(,root . ,extra) my-agent-perm-project-policies)
+      (when (string-prefix-p (file-name-as-directory (file-truename root)) dir)
+        (setq policy (my-agent-perm--merge policy extra))))
+    policy))
+
 (defvar my-agent-perm-debug nil
   "When non-nil, log every permission check to *Messages*.")
 
@@ -369,8 +409,10 @@ SUBJECT is an absolute path, a command, a URL or an MCP server name."
         nil))))
 
 (defun my-agent-perm-responder (permission)
-  "Responder using the current value of `my-agent-perm-policy'."
-  (funcall (my-agent-perm-make-responder my-agent-perm-policy) permission))
+  "Responder using `my-agent-perm-policy' plus matching project policies."
+  (funcall (my-agent-perm-make-responder
+            (my-agent-perm-effective-policy (agent-shell-cwd)))
+           permission))
 
 (setq agent-shell-permission-responder-function #'my-agent-perm-responder)
 
