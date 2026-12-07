@@ -503,6 +503,14 @@ WINDOW defaults to the selected window."
   (define-key my-agent-shell-map (kbd "f") #'agent-shell-insert-file)
 )
 
+;;; Agent ui
+
+(use-package agent-ui :defer t
+  :vc (:url "https://github.com/smyrgeorge/agent-ui" :rev :newest)
+  :after agent-shell
+  :config
+  (agent-ui-mode 1))
+
 ;;; Quadrant layout
 ;;
 ;;  +----------------------+------------------+
@@ -630,4 +638,6 @@ The entry is a cons (H . V), e.g. (left . top)."
 (use-package pgmacs :defer t
   :vc (:url "https://github.com/emarsden/pgmacs.git" :rev :newest)
   :config (setq pgmacs-schemaspy-cmdline "docker run -v %D:/output --userns=keep-id --network=host docker.io/schemaspy/schemaspy:latest -t pgsql11 -host %h -port %P -u %u -p %p -db %d -imageformat svg"))
+;;; Start as server
+(server-start)
 ;;; init.el ends here
