@@ -501,6 +501,7 @@ WINDOW defaults to the selected window."
   (global-set-key (kbd "C-c a") my-agent-shell-map)
   (define-key my-agent-shell-map (kbd "r") #'agent-shell-restart)
   (define-key my-agent-shell-map (kbd "f") #'agent-shell-insert-file)
+  (define-key my-agent-shell-map (kbd "n") #'agent-shell-new-shell)
   (load-file (concat user-emacs-directory "ai.el"))
 )
 
@@ -630,6 +631,10 @@ The entry is a cons (H . V), e.g. (left . top)."
          (display-buffer-reuse-window my/display-buffer-in-quadrant)
          (quadrant . (left . top)))))
 
+;;; Verb
+
+(use-package verb :defer t)
+
 ;;; Try packages
 
 (use-package try :defer t)
@@ -642,3 +647,4 @@ The entry is a cons (H . V), e.g. (left . top)."
 ;;; Start as server
 (server-start)
 ;;; init.el ends here
+
