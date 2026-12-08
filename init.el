@@ -654,6 +654,7 @@ The entry is a cons (H . V), e.g. (left . top)."
   :ensure nil                           ; ships with the mu system package
   :if (and (eq system-type 'gnu/linux) (executable-find "mu"))
   :commands (mu4e mu4e-compose-new)
+  :bind ("C-c u" . mu4e)
   :custom
   ;; Identity
   (user-full-name "Tatu Lahtela")
