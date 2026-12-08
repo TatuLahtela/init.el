@@ -648,7 +648,71 @@ The entry is a cons (H . V), e.g. (left . top)."
 (server-start)
 ;;;
 
-(if (eq system-type 'gnu/linux)
-    (require 'mu4e))
+;;; Mail (mu4e + mbsync, Kapsi IMAP; maildir root ~/Mail)
+
+(use-package mu4e
+  :ensure nil                           ; ships with the mu system package
+  :if (and (eq system-type 'gnu/linux) (executable-find "mu"))
+  :commands (mu4e mu4e-compose-new)
+  :custom
+  ;; Identity
+  (user-full-name "Tatu Lahtela")
+  (user-mail-address "lahtela@iki.fi")
+  (mu4e-compose-reply-ignore-address '("lahtela@iki\\.fi" "talahtel@kapsi\\.fi"))
+
+  ;; Fetching: mbsync channel "kapsi" -> ~/Mail/lahtela
+  (mu4e-get-mail-command "mbsync kapsi")
+  (mu4e-update-interval (* 5 60))
+  (mu4e-change-filenames-when-moving t) ; required with mbsync to avoid UID clashes
+  (mu4e-index-update-in-background t)
+
+  ;; Special folders (the server's capitalised ones hold the actual mail)
+  (mu4e-sent-folder    "/lahtela/Sent")
+  (mu4e-drafts-folder  "/lahtela/Drafts")
+  (mu4e-trash-folder   "/lahtela/Trash")
+  (mu4e-refile-folder  "/lahtela/Archive")
+  ;; SMTP doesn't save a copy server-side, so mu4e writes it to Sent (synced by mbsync)
+  (mu4e-sent-messages-behavior 'sent)
+
+  (mu4e-maildir-shortcuts
+   '((:maildir "/lahtela/INBOX"      :key ?i :name "Inbox")
+     (:maildir "/lahtela/Sent"       :key ?s :name "Sent")
+     (:maildir "/lahtela/Drafts"     :key ?d :name "Drafts")
+     (:maildir "/lahtela/Archive"    :key ?a :name "Archive")
+     (:maildir "/lahtela/newsletter" :key ?n :name "Newsletters")
+     (:maildir "/lahtela/Junk"       :key ?j :name "Junk" :hide-unread t)
+     (:maildir "/lahtela/Trash"      :key ?t :name "Trash" :hide-unread t)))
+
+  (mu4e-bookmarks
+   '((:name "Unread"
+      :query "flag:unread AND NOT flag:trashed AND NOT maildir:/lahtela/Junk AND NOT maildir:/lahtela/Trash AND NOT maildir:/lahtela/newsletter"
+      :key ?u)
+     (:name "Today"     :query "date:today..now AND NOT maildir:/lahtela/Junk AND NOT maildir:/lahtela/Trash" :key ?t)
+     (:name "Last week" :query "date:7d..now AND NOT maildir:/lahtela/Junk AND NOT maildir:/lahtela/Trash" :key ?w)
+     (:name "Flagged"   :query "flag:flagged" :key ?f)
+     (:name "Attachments" :query "flag:attach AND NOT maildir:/lahtela/Junk" :key ?a)))
+
+  ;; UI
+  (mu4e-headers-fields '((:human-date . 12) (:flags . 6) (:from-or-to . 25) (:subject)))
+  (mu4e-headers-include-related t)
+  (mu4e-headers-skip-duplicates t)
+  (mu4e-search-results-limit 1000)
+  (mu4e-confirm-quit nil)
+  (mu4e-context-policy 'pick-first)
+  (mu4e-compose-format-flowed t)
+  (mu4e-attachment-dir "~/Downloads")
+  (message-kill-buffer-on-exit t)
+
+  ;; Sending via Kapsi SMTP. Credentials come from auth-source; store them in
+  ;; the Secret Service keyring with e.g.:
+  ;;   secret-tool store --label="Kapsi SMTP" host mail.kapsi.fi user talahtel port 587
+  (send-mail-function #'smtpmail-send-it)
+  (message-send-mail-function #'smtpmail-send-it)
+  (smtpmail-smtp-server "mail.kapsi.fi")
+  (smtpmail-smtp-service 587)
+  (smtpmail-stream-type 'starttls)
+  (smtpmail-smtp-user "talahtel")
+  :config
+  (add-to-list 'auth-sources "secrets:Login" t))
 ;;; init.el ends here
 
