@@ -646,5 +646,9 @@ The entry is a cons (H . V), e.g. (left . top)."
   :config (setq pgmacs-schemaspy-cmdline "docker run -v %D:/output --userns=keep-id --network=host docker.io/schemaspy/schemaspy:latest -t pgsql11 -host %h -port %P -u %u -p %p -db %d -imageformat svg"))
 ;;; Start as server
 (server-start)
+;;;
+
+(if (eq system-type 'gnu/linux)
+    (require 'mu4e))
 ;;; init.el ends here
 
