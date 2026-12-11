@@ -290,15 +290,24 @@ save it in `ffap-file-at-point-line-number' variable."
                                  (agent-shell--update-header-and-mode-line)))))))))
 
 
-(defun my-consult-fd-from-file-prompt ()
-  "In a file prompt, run `consult-fd' from the directory typed so far.
-Text after the last / is used as the initial fd query."
-  (interactive)
+(defun my--consult-from-file-prompt (search-fn use-initial)
+  "Exit the file prompt and run SEARCH-FN from the directory typed so far.
+With USE-INITIAL, text after the last / becomes the initial query."
   (let* ((path (substitute-in-file-name (minibuffer-contents-no-properties)))
          (dir (expand-file-name (or (file-name-directory path) "./")))
-         (initial (file-name-nondirectory path)))
+         (initial (and use-initial (file-name-nondirectory path))))
     (unless (file-directory-p dir)
       (user-error "Not a directory: %s" dir))
     ;; Leave this minibuffer first, then start the search.
-    (run-at-time 0 nil #'consult-fd dir initial)
+    (run-at-time 0 nil search-fn dir initial)
     (abort-recursive-edit)))
+
+(defun my-consult-fd-from-file-prompt ()
+  "Find files with fd from the directory in the file prompt."
+  (interactive)
+  (my--consult-from-file-prompt #'consult-fd t))
+
+(defun my-consult-ripgrep-from-file-prompt ()
+  "Search file contents with ripgrep from the directory in the file prompt."
+  (interactive)
+  (my--consult-from-file-prompt #'consult-ripgrep nil))

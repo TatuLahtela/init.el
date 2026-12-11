@@ -180,9 +180,12 @@
   :config
   (setq vertico-multiform-categories
         '((buffer (vertico-sort-function . nil))
-          ;; C-c f in file prompts: fd search from the typed directory
-          ;; (`my-consult-fd-from-file-prompt' is in functions.el).
-          (file (:keymap "C-c f" my-consult-fd-from-file-prompt)))))
+          ;; In file prompts, search from the typed directory
+          ;; (commands are in functions.el):
+          ;;   C-c f  find files with fd
+          ;;   C-c s  search contents with ripgrep
+          (file (:keymap "C-c f" my-consult-fd-from-file-prompt
+                         "C-c s" my-consult-ripgrep-from-file-prompt)))))
 
 ;; 2. Marginalia: Adds the "Rich Annotations" (docstrings, etc.)
 (use-package marginalia
