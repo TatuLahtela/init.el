@@ -204,17 +204,6 @@ save it in `ffap-file-at-point-line-number' variable."
         (rgrep word "*.*" project-dir))))
 
 
-(defun my-sync-org-git (&optional predefined-answer)
-  "Execute push.sh with an optional predefined answer. If predefined-answer is non-nil, it should be 'yes or 'no."
- (interactive)
-  (let ((run-push (if predefined-answer
-                      (eq predefined-answer 'y)
-                    (y-or-n-p "Do you want to run push.sh? "))))
-    (if run-push
-        (shell-command "bash ~/Org/sync.sh"))))
-
-(run-with-timer 0 (* 5 60) (lambda () (my-sync-org-git "y")))
-
 
 (defun copy-file-name-to-clipboard ()
   "Copy the current buffer file name to the clipboard."
@@ -299,3 +288,17 @@ save it in `ffap-file-at-point-line-number' variable."
                              (when (buffer-live-p buf)
                                (with-current-buffer buf
                                  (agent-shell--update-header-and-mode-line)))))))))
+
+
+(defun my-consult-fd-from-file-prompt ()
+  "In a file prompt, run `consult-fd' from the directory typed so far.
+Text after the last / is used as the initial fd query."
+  (interactive)
+  (let* ((path (substitute-in-file-name (minibuffer-contents-no-properties)))
+         (dir (expand-file-name (or (file-name-directory path) "./")))
+         (initial (file-name-nondirectory path)))
+    (unless (file-directory-p dir)
+      (user-error "Not a directory: %s" dir))
+    ;; Leave this minibuffer first, then start the search.
+    (run-at-time 0 nil #'consult-fd dir initial)
+    (abort-recursive-edit)))
