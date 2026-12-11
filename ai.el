@@ -416,4 +416,12 @@ SUBJECT is an absolute path, a command, a URL or an MCP server name."
 
 (setq agent-shell-permission-responder-function #'my-agent-perm-responder)
 
+
+;;; Agent ui dashboard
+
+;;; service.el --- Agent UI dashboard: the service  -*- lexical-binding: t; -*-
+
+
 ;;; ai.el ends here
+
+
