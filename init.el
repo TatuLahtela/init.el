@@ -173,10 +173,19 @@
   (require 'vertico-directory)
   (require 'vertico-multiform)
   (vertico-multiform-mode)
-  (keymap-set vertico-map "RET" #'vertico-directory-enter)
+  (keymap-set vertico-map "RET"   #'vertico-directory-enter)
+  ;; Backspace after a / goes up a whole directory.
+  (keymap-set vertico-map "DEL"   #'vertico-directory-delete-char)
+  (keymap-set vertico-map "M-DEL" #'vertico-directory-delete-word)
   :config
   (setq vertico-multiform-categories
-        '((buffer (vertico-sort-function . nil)))))
+        '((buffer (vertico-sort-function . nil))
+          ;; In file prompts, search from the typed directory
+          ;; (commands are in functions.el):
+          ;;   C-c f  find files with fd
+          ;;   C-c s  search contents with ripgrep
+          (file (:keymap "C-c f" my-consult-fd-from-file-prompt
+                         "C-c s" my-consult-ripgrep-from-file-prompt)))))
 
 ;; 2. Marginalia: Adds the "Rich Annotations" (docstrings, etc.)
 (use-package marginalia
