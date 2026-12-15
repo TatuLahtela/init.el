@@ -549,6 +549,7 @@ WINDOW defaults to the selected window."
 
 (use-package mu4e
   :ensure nil                           ; ships with the mu system package
+  :load-path "/usr/share/emacs/site-lisp/mu4e" ; /usr/local Emacs does not search /usr/share site-lisp
   :if (and (eq system-type 'gnu/linux) (executable-find "mu"))
   :commands (mu4e mu4e-compose-new)
   :bind ("C-c u" . mu4e)
