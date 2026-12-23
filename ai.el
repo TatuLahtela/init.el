@@ -21,6 +21,7 @@
 (require 'seq)
 (require 'map)
 (require 'subr-x)
+(require 'cl-lib)
 
 ;;; ------------------------------------------------------------------------
 ;;; Policy
@@ -41,7 +42,7 @@
      (write . ("/" "//tmp/"))
      (execute . ("mkdir" "pwd" "ls" "ls *" "cat *" "head *" "tail *" "wc *"
                  "grep *" "rg *" "which *" "file *" "stat *" "diff *"
-                 "echo *" "tree" "tree *"
+                 "echo *" "tree" "tree *" "sed *"
                  "git status" "git status *" "git diff" "git diff *"
                  "git log" "git log *" "git show" "git show *"
                  "git blame *" "git rev-parse *" "git ls-files" "git ls-files *"
@@ -289,6 +290,114 @@ For `--opt=value' tokens, VALUE is checked.  Quoted tokens are skipped."
                   allow)
       (my-agent-perm--command-match-p cmd allow))))
 
+;;; sed: the script is vetted by GNU sed itself in --sandbox mode (which
+;;; rejects e/r/w commands and s///e, s///w flags), and -i targets must
+;;; be write-allowed paths.
+
+(defun my-agent-perm--shell-unquote (token)
+  "Return TOKEN with shell quoting removed."
+  (let ((i 0) (n (length token)) (out nil))
+    (while (< i n)
+      (let ((c (aref token i)))
+        (cond ((eq c ?')
+               (let ((end (or (string-search "'" token (1+ i)) n)))
+                 (push (substring token (1+ i) end) out)
+                 (setq i (1+ end))))
+              ((eq c ?\")
+               (setq i (1+ i))
+               (while (and (< i n) (not (eq (aref token i) ?\")))
+                 (if (and (eq (aref token i) ?\\) (< (1+ i) n)
+                          (memq (aref token (1+ i)) '(?\\ ?\" ?$ ?` ?\n)))
+                     (progn (unless (eq (aref token (1+ i)) ?\n)
+                              (push (string (aref token (1+ i))) out))
+                            (setq i (+ i 2)))
+                   (push (string (aref token i)) out)
+                   (setq i (1+ i))))
+               (setq i (1+ i)))
+              ((and (eq c ?\\) (< (1+ i) n))
+               (push (string (aref token (1+ i))) out)
+               (setq i (+ i 2)))
+              (t (push (string c) out) (setq i (1+ i))))))
+    (apply #'concat (nreverse out))))
+
+(defun my-agent-perm--unquoted-glob-p (token)
+  "Non-nil if TOKEN has glob or brace characters outside quotes."
+  (string-match-p "[][*?{}]" (my-agent-perm--mask token my-agent-perm--quoted-re)))
+
+(defun my-agent-perm--sed-parse (cmd)
+  "Parse sed CMD into (SCRIPTS FILES IN-PLACE FLAGS), or nil if unsupported."
+  (catch 'unsupported
+    (let ((tokens (cdr (my-agent-perm--tokenize cmd)))
+          scripts operands in-place flags options-done)
+      (cl-flet ((next-value ()
+                  (let ((tok (or (pop tokens) (throw 'unsupported nil))))
+                    (when (my-agent-perm--unquoted-glob-p tok) (throw 'unsupported nil))
+                    (my-agent-perm--shell-unquote tok))))
+        (while tokens
+          (let* ((tok (pop tokens))
+                 (arg (my-agent-perm--shell-unquote tok)))
+            (cond
+             ((or options-done (not (string-prefix-p "-" arg)) (string= arg "-"))
+              (push (cons tok arg) operands))
+             ((string= arg "--") (setq options-done t))
+             ((string-prefix-p "--" arg)
+              (let* ((eq-pos (string-search "=" arg))
+                     (name (substring arg 2 eq-pos))
+                     (value (and eq-pos (substring arg (1+ eq-pos)))))
+                (pcase name
+                  ("expression" (push (or value (next-value)) scripts))
+                  ("in-place" (setq in-place t))
+                  ("regexp-extended" (push "-E" flags))
+                  ("posix" (push "--posix" flags))
+                  ("line-length" (unless value (next-value)))
+                  ((or "quiet" "silent" "separate" "unbuffered" "null-data"
+                       "zero-terminated" "debug" "sandbox" "follow-symlinks"))
+                  (_ (throw 'unsupported nil)))))
+             (t
+              (let ((j 1) (done nil))
+                (while (and (not done) (< j (length arg)))
+                  (let ((c (aref arg j))
+                        (rest (substring arg (1+ j))))
+                    (pcase c
+                      ((or ?n ?s ?u ?z))
+                      ((or ?E ?r) (push "-E" flags))
+                      (?i (setq in-place t done t))
+                      (?e (push (if (string-empty-p rest) (next-value) rest) scripts)
+                          (setq done t))
+                      (?l (when (string-empty-p rest) (next-value)) (setq done t))
+                      (_ (throw 'unsupported nil))))
+                  (setq j (1+ j))))))))
+        (setq operands (nreverse operands))
+        (unless scripts
+          (let ((first (or (pop operands) (throw 'unsupported nil))))
+            (when (my-agent-perm--unquoted-glob-p (car first))
+              (throw 'unsupported nil))
+            (push (cdr first) scripts)))
+        (list (nreverse scripts) operands in-place flags)))))
+
+(defun my-agent-perm--sed-scripts-safe-p (scripts flags)
+  "Non-nil if GNU sed accepts SCRIPTS in --sandbox mode."
+  (let ((default-directory temporary-file-directory))
+    (and (executable-find "sed")
+         (eq 0 (apply #'call-process "sed" nil nil nil "--sandbox" "-n"
+                      (append flags (mapcan (lambda (s) (list "-e" s)) scripts)))))))
+
+(defun my-agent-perm--sed-ok-p (cmd dir permissions cwd)
+  "Non-nil unless CMD is a sed call that could run commands or write
+outside write-allowed paths.  DIR is where relative files resolve."
+  (or (not (equal (car (my-agent-perm--tokenize cmd)) "sed"))
+      (pcase (my-agent-perm--sed-parse cmd)
+        (`(,scripts ,files ,in-place ,flags)
+         (and (my-agent-perm--sed-scripts-safe-p scripts flags)
+              (or (not in-place)
+                  (let ((write (my-agent-perm--patterns permissions 'allow 'write)))
+                    (seq-every-p
+                     (lambda (f)
+                       (and (not (string-match-p "[{}]" (cdr f)))
+                            (my-agent-perm--path-match-p
+                             (expand-file-name (cdr f) dir) write cwd)))
+                     files))))))))
+
 (defun my-agent-perm--execute-allowed-p (command permissions cwd)
   "Non-nil if every part of COMMAND is allowed and touches allowed paths.
 `cd DIR' changes the directory later relative paths are resolved in."
@@ -303,6 +412,7 @@ For `--opt=value' tokens, VALUE is checked.  Quoted tokens are skipped."
                   (when (my-agent-perm--path-match-p target path-patterns cwd)
                     (setq dir target)))
               (and (my-agent-perm--sub-command-allowed-p cmd permissions)
+                   (my-agent-perm--sed-ok-p cmd dir permissions cwd)
                    (seq-every-p (lambda (p) (my-agent-perm--path-match-p p path-patterns cwd))
                                 (my-agent-perm--command-paths cmd dir)))))
           (my-agent-perm--split
