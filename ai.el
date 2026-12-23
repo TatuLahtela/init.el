@@ -36,7 +36,7 @@
 ;; A command that matches `ask' is only auto-allowed by a specific
 ;; (non-"*") allow pattern.
 
-(defconst my-agent-perm-policy
+(defvar my-agent-perm-policy
   '((allow
      (read . ("/" "~/.emacs.d/" "~/.claude/" "//tmp/"))
      (write . ("/" "//tmp/"))
@@ -59,13 +59,13 @@
      (mcp . ())))
   "Permission policy for `my-agent-perm-responder'.")
 
-(defconst my-agent-perm-project-policies
+(defvar my-agent-perm-project-policies
   '(("~/git/Helen/odl/"
      (allow (execute . ("make" "make *"
                         ". .venv/bin/activate" "source .venv/bin/activate"
                         ". ../.venv/bin/activate" "source ../.venv/bin/activate"
                         "alembic" "alembic *" "mdformat *"
-                        "docker compose *" "docker ps" "docker ps *"
+                        "docker compose *" "docker ps" "docker ps *" "git grep *"
                         "docker logs *" "docker exec *" "docker inspect *"
                         "pytest" "pytest *" ".venv/bin/pytest" ".venv/bin/pytest *"
                         "python -m pytest" "python -m pytest *"
