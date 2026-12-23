@@ -493,9 +493,14 @@ WINDOW defaults to the selected window."
   (when (file-exists-p local-el)
     (load-file local-el)))
 (load-file (concat user-emacs-directory "functions.el"))
-(my-global-view-mode 1)
+
+
+
 (load-file (concat user-emacs-directory "my-magit.el"))
 
+;;; read only everything
+
+(my-global-view-mode 1)
 
 ;;; Agenda
 
