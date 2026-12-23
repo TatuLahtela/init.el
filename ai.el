@@ -39,7 +39,7 @@
   '((allow
      (read . ("/" "~/.emacs.d/" "~/.claude/" "//tmp/"))
      (write . ("/" "//tmp/"))
-     (execute . ("pwd" "ls" "ls *" "cat *" "head *" "tail *" "wc *"
+     (execute . ("mkdir" "pwd" "ls" "ls *" "cat *" "head *" "tail *" "wc *"
                  "grep *" "rg *" "which *" "file *" "stat *" "diff *"
                  "echo *" "tree" "tree *"
                  "git status" "git status *" "git diff" "git diff *"
