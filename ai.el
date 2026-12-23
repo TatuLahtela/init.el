@@ -64,7 +64,7 @@
      (allow (execute . ("make" "make *"
                         ". .venv/bin/activate" "source .venv/bin/activate"
                         ". ../.venv/bin/activate" "source ../.venv/bin/activate"
-                        "alembic" "alembic *" "mdformat *"
+                        "alembic" "alembic *" "mdformat *" "gh pr *"
                         "docker compose *" "docker ps" "docker ps *" "git grep *"
                         "docker logs *" "docker exec *" "docker inspect *"
                         "pytest" "pytest *" ".venv/bin/pytest" ".venv/bin/pytest *"
