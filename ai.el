@@ -64,6 +64,8 @@
                         ". .venv/bin/activate" "source .venv/bin/activate"
                         ". ../.venv/bin/activate" "source ../.venv/bin/activate"
                         "alembic" "alembic *"
+                        "docker compose *" "docker ps" "docker ps *"
+                        "docker logs *" "docker exec *" "docker inspect *"
                         "pytest" "pytest *" ".venv/bin/pytest" ".venv/bin/pytest *"
                         "python -m pytest" "python -m pytest *"
                         "python3 -m pytest" "python3 -m pytest *"))))
@@ -292,6 +294,40 @@ For `--opt=value' tokens, VALUE is checked.  Quoted tokens are skipped."
                   allow)
       (my-agent-perm--command-match-p cmd allow))))
 
+;;; Simple variables: `P="docker ... -c"; $P "select 1"' is rewritten to
+;;; `docker ... -c "select 1"' before checking.  Only leading assignments
+;;; of plain literals qualify (no quotes, $, \, backticks, globs or shell
+;;; operators in the value), so textual substitution is exactly what the
+;;; shell would do.  Anything else is left as is (and `$' then blocks it).
+
+(defconst my-agent-perm--assign-re
+  (concat "\\`\\([A-Za-z_][A-Za-z0-9_]*\\)="
+          "\\(?:\"\\([^\"$`\\\\*?[;&|<>()'\n]*\\)\""
+          "\\|'\\([^'$`\\\\*?[;&|<>()\"\n]*\\)'"
+          "\\|\\([^[:space:]\"$`\\\\*?[;&|<>()']*\\)\\)\\'")
+  "A sub-command that only assigns a plain literal to a variable.")
+
+(defun my-agent-perm--expand-vars (command)
+  "Inline leading literal variable assignments of COMMAND into its uses.
+Return COMMAND unchanged if it has no such assignments."
+  (let ((subs (my-agent-perm--split command))
+        vars)
+    (while (and subs (string-match my-agent-perm--assign-re (car subs)))
+      (push (cons (match-string 1 (car subs))
+                  (or (match-string 2 (car subs)) (match-string 3 (car subs))
+                      (match-string 4 (car subs))))
+            vars)
+      (pop subs))
+    (if (or (null vars) (null subs)
+            (string-match-p "<<" command))
+        command
+      (let ((rest (mapconcat #'identity subs " ; ")))
+        (dolist (v vars)
+          (setq rest (replace-regexp-in-string
+                      (concat "\\$\\(?:" (car v) "\\_>\\|{" (car v) "}\\)")
+                      (cdr v) rest t t)))
+        rest))))
+
 ;;; sed: the script is vetted by GNU sed itself in --sandbox mode (which
 ;;; rejects e/r/w commands and s///e, s///w flags), and -i targets must
 ;;; be write-allowed paths.
@@ -496,7 +532,11 @@ SUBJECT is an absolute path, a command, a URL or an MCP server name."
   (lambda (permission)
     (let* ((tool-call (map-elt permission :tool-call))
            (cwd (agent-shell-cwd))
-           (request (ignore-errors (my-agent-perm--classify tool-call cwd)))
+           (request (ignore-errors
+                      (let ((r (my-agent-perm--classify tool-call cwd)))
+                        (if (eq (car r) 'execute)
+                            (cons 'execute (my-agent-perm--expand-vars (cdr r)))
+                          r))))
            (kind (car request))
            (subject (cdr request))
            (find-option (lambda (k)
