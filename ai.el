@@ -43,6 +43,7 @@
      (execute . ("mkdir" "pwd" "ls" "ls *" "cat *" "head *" "tail *" "wc *"
                  "grep *" "rg *" "which *" "file *" "stat *" "diff *"
                  "echo *" "tree" "tree *" "sed *"
+                 "cp *" "mv *" "rm *" "rmdir *" "touch *" "mkdir *"
                  "git status" "git status *" "git diff" "git diff *"
                  "git log" "git log *" "git show" "git show *"
                  "git blame *" "git rev-parse *" "git ls-files" "git ls-files *"
@@ -63,7 +64,7 @@
      (allow (execute . ("make" "make *"
                         ". .venv/bin/activate" "source .venv/bin/activate"
                         ". ../.venv/bin/activate" "source ../.venv/bin/activate"
-                        "alembic" "alembic *"
+                        "alembic" "alembic *" "mdformat *"
                         "docker compose *" "docker ps" "docker ps *"
                         "docker logs *" "docker exec *" "docker inspect *"
                         "pytest" "pytest *" ".venv/bin/pytest" ".venv/bin/pytest *"
@@ -422,21 +423,73 @@ Return COMMAND unchanged if it has no such assignments."
          (eq 0 (apply #'call-process "sed" nil nil nil "--sandbox" "-n"
                       (append flags (mapcan (lambda (s) (list "-e" s)) scripts)))))))
 
-(defun my-agent-perm--sed-ok-p (cmd dir permissions cwd)
-  "Non-nil unless CMD is a sed call that could run commands or write
-outside write-allowed paths.  DIR is where relative files resolve."
-  (or (not (equal (car (my-agent-perm--tokenize cmd)) "sed"))
+(defun my-agent-perm--write-targets-ok-p (files dir permissions cwd)
+  "Non-nil if every one of FILES (relative to DIR) is write-allowed.
+FILES are raw shell tokens."
+  (let ((write (my-agent-perm--patterns permissions 'allow 'write)))
+    (seq-every-p
+     (lambda (tok)
+       (let ((f (my-agent-perm--shell-unquote tok)))
+         (and (not (string-empty-p f))
+              (not (string-match-p "[{}]" f))
+              (my-agent-perm--path-match-p (expand-file-name f dir) write cwd))))
+     files)))
+
+(defconst my-agent-perm--write-commands
+  '(("cp" . last) ("mv" . all) ("rm" . all) ("rmdir" . all)
+    ("touch" . all) ("mkdir" . all) ("mdformat" . all))
+  "Commands that modify files: `all' operands or only the `last' one.
+Their targets must match `write' patterns, not just `read' ones.")
+
+(defun my-agent-perm--write-command-ok-p (tokens dir permissions cwd)
+  "Check a file-writing command split into TOKENS.  Nil if unsupported."
+  (let* ((prog (car tokens))
+         (which (cdr (assoc prog my-agent-perm--write-commands)))
+         (args (cdr tokens))
+         operands target options-done)
+    (catch 'unsafe
+      (while args
+        (let* ((tok (pop args))
+               (arg (my-agent-perm--shell-unquote tok)))
+          (cond
+           ((or options-done (not (string-prefix-p "-" arg)) (string= arg "-"))
+            (push tok operands))
+           ((string= arg "--") (setq options-done t))
+           ;; rm -r / --recursive: too much blast radius to auto-approve.
+           ((and (member prog '("rm" "rmdir"))
+                 (or (string-match-p "\\`-[^-]*[rR]" arg)
+                     (member arg '("--recursive" "--parents"))))
+            (throw 'unsafe nil))
+           ((and (member prog '("cp" "mv"))
+                 (string-match "\\`\\(?:-t\\|--target-directory=?\\)\\(.*\\)" arg))
+            (setq target (if (string-empty-p (match-string 1 arg))
+                             (or (pop args) (throw 'unsafe nil))
+                           (match-string 1 arg))))
+           ((and (member prog '("cp" "mv")) (member arg '("-S" "--suffix")))
+            (pop args)))))
+      (setq operands (nreverse operands))
+      (my-agent-perm--write-targets-ok-p
+       (cond (target (if (eq which 'all) (cons target operands) (list target)))
+             ((eq which 'last) (last operands))
+             (t operands))
+       dir permissions cwd))))
+
+(defun my-agent-perm--writes-ok-p (cmd dir permissions cwd)
+  "Non-nil unless CMD could run commands or modify files outside
+write-allowed paths.  Covers sed and `my-agent-perm--write-commands'.
+DIR is where relative files resolve."
+  (let ((tokens (my-agent-perm--tokenize cmd)))
+    (cond
+     ((equal (car tokens) "sed")
       (pcase (my-agent-perm--sed-parse cmd)
         (`(,scripts ,files ,in-place ,flags)
          (and (my-agent-perm--sed-scripts-safe-p scripts flags)
               (or (not in-place)
-                  (let ((write (my-agent-perm--patterns permissions 'allow 'write)))
-                    (seq-every-p
-                     (lambda (f)
-                       (and (not (string-match-p "[{}]" (cdr f)))
-                            (my-agent-perm--path-match-p
-                             (expand-file-name (cdr f) dir) write cwd)))
-                     files))))))))
+                  (my-agent-perm--write-targets-ok-p
+                   (mapcar #'car files) dir permissions cwd))))))
+     ((assoc (car tokens) my-agent-perm--write-commands)
+      (my-agent-perm--write-command-ok-p tokens dir permissions cwd))
+     (t t))))
 
 (defun my-agent-perm--execute-allowed-p (command permissions cwd)
   "Non-nil if every part of COMMAND is allowed and touches allowed paths.
@@ -452,7 +505,7 @@ outside write-allowed paths.  DIR is where relative files resolve."
                   (when (my-agent-perm--path-match-p target path-patterns cwd)
                     (setq dir target)))
               (and (my-agent-perm--sub-command-allowed-p cmd permissions)
-                   (my-agent-perm--sed-ok-p cmd dir permissions cwd)
+                   (my-agent-perm--writes-ok-p cmd dir permissions cwd)
                    (seq-every-p (lambda (p) (my-agent-perm--path-match-p p path-patterns cwd))
                                 (my-agent-perm--command-paths cmd dir)))))
           (my-agent-perm--split
