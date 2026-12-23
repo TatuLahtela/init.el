@@ -62,6 +62,8 @@
   '(("~/git/Helen/odl/"
      (allow (execute . ("make" "make *"
                         ". .venv/bin/activate" "source .venv/bin/activate"
+                        ". ../.venv/bin/activate" "source ../.venv/bin/activate"
+                        "alembic" "alembic *"
                         "pytest" "pytest *" ".venv/bin/pytest" ".venv/bin/pytest *"
                         "python -m pytest" "python -m pytest *"
                         "python3 -m pytest" "python3 -m pytest *"))))
