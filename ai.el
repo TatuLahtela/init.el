@@ -111,6 +111,8 @@ cannot grant itself permissions.")
 
 (defvar my-agent-speak-command
   (cond ((and (eq system-type 'darwin) (executable-find "say")) '("say"))
+        ((file-executable-p (expand-file-name "~/.local/bin/agent-say"))
+         (list (expand-file-name "~/.local/bin/agent-say"))) ; piper-tts wrapper
         ((executable-find "spd-say") '("spd-say"))
         ((executable-find "espeak-ng") '("espeak-ng"))
         ((executable-find "espeak") '("espeak")))
