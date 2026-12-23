@@ -311,3 +311,15 @@ With USE-INITIAL, text after the last / becomes the initial query."
   "Search file contents with ripgrep from the directory in the file prompt."
   (interactive)
   (my--consult-from-file-prompt #'consult-ripgrep nil))
+
+(define-minor-mode my-global-view-mode
+  "Open every file read-only in `view-mode'.
+Press `e' or \\[read-only-mode] in a buffer to edit it."
+  :global t :lighter " RO"
+  (if my-global-view-mode
+      (add-hook 'find-file-hook #'view-mode)
+    (remove-hook 'find-file-hook #'view-mode))
+  (dolist (buf (buffer-list))
+    (with-current-buffer buf
+      (when buffer-file-name
+        (view-mode (if my-global-view-mode 1 -1))))))
