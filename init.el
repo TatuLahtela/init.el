@@ -424,6 +424,13 @@ WINDOW defaults to the selected window."
   (setq treesit-langs-grammar-dir (expand-file-name "elpa/treesit-langs" user-emacs-directory))
   (setq treesit-extra-load-path (list treesit-langs-grammar-dir)))
 
+;; YAML: make sure the grammar exists (treesit-langs normally ships it;
+;; otherwise build it from `treesit-language-source-alist') and use
+;; yaml-ts-mode.  Flycheck lints it with yamllint (pacman -S yamllint).
+(unless (treesit-language-available-p 'yaml)
+  (treesit-install-language-grammar 'yaml))
+(add-to-list 'auto-mode-alist '("\\.ya?ml\\'" . yaml-ts-mode))
+
 ;;; vterm / ghostel
 
 (use-package ghostel
