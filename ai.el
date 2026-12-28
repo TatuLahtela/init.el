@@ -44,7 +44,7 @@
                  "grep *" "rg *" "which *" "file *" "stat *" "diff *"
                  "echo *" "tree" "tree *" "sed *"
                  "cp *" "mv *" "rm *" "rmdir *" "touch *" "mkdir *"
-                 "git status" "git status *" "git diff" "git diff *"
+                 "git status" "git status *" "git diff" "git diff *" "git add"
                  "git log" "git log *" "git show" "git show *"
                  "git blame *" "git rev-parse *" "git ls-files" "git ls-files *"
                  "git grep *" "git remote -v"
