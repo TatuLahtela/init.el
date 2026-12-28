@@ -507,7 +507,7 @@ WINDOW defaults to the selected window."
 
 ;;; read only everything
 
-(my-global-view-mode 1)
+(my-global-lock-mode 1)
 
 ;;; Agenda
 

@@ -312,14 +312,42 @@ With USE-INITIAL, text after the last / becomes the initial query."
   (interactive)
   (my--consult-from-file-prompt #'consult-ripgrep nil))
 
-(define-minor-mode my-global-view-mode
-  "Open every file read-only in `view-mode'.
+(defvar-keymap my-lock-mode-map
+  "e" #'my-lock-unlock)
+
+(define-minor-mode my-lock-mode
+  "Make the buffer read-only; `e' makes it editable again.
+Unlike `view-mode', no other keys are rebound."
+  :lighter " RO" :keymap my-lock-mode-map
+  (setq buffer-read-only my-lock-mode))
+
+(defun my-lock-unlock ()
+  "Turn off `my-lock-mode' so the buffer can be edited."
+  (interactive)
+  (my-lock-mode -1)
+  (message "Editing enabled"))
+
+(defun my-lock--sync-with-read-only ()
+  "Drop `my-lock-mode' when \\[read-only-mode] makes the buffer editable,
+so `e' inserts an e again."
+  (when (and my-lock-mode (not buffer-read-only))
+    (my-lock-mode -1)))
+(add-hook 'read-only-mode-hook #'my-lock--sync-with-read-only)
+
+(defun my-lock--restore-after-revert ()
+  "Reverting resets `buffer-read-only'; keep locked buffers locked."
+  (when my-lock-mode
+    (setq buffer-read-only t)))
+(add-hook 'after-revert-hook #'my-lock--restore-after-revert)
+
+(define-minor-mode my-global-lock-mode
+  "Open every file read-only in `my-lock-mode'.
 Press `e' or \\[read-only-mode] in a buffer to edit it."
-  :global t :lighter " RO"
-  (if my-global-view-mode
-      (add-hook 'find-file-hook #'view-mode)
-    (remove-hook 'find-file-hook #'view-mode))
+  :global t :group (quote convenience)
+  (if my-global-lock-mode
+      (add-hook 'find-file-hook #'my-lock-mode)
+    (remove-hook 'find-file-hook #'my-lock-mode))
   (dolist (buf (buffer-list))
     (with-current-buffer buf
       (when buffer-file-name
-        (view-mode (if my-global-view-mode 1 -1))))))
+        (my-lock-mode (if my-global-lock-mode 1 -1))))))
