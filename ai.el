@@ -70,7 +70,10 @@
                         "docker logs *" "docker exec *" "docker inspect *"
                         "pytest" "pytest *" ".venv/bin/pytest" ".venv/bin/pytest *"
                         "python -m pytest" "python -m pytest *"
-                        "python3 -m pytest" "python3 -m pytest *"))))
+                        "python3 -m pytest" "python3 -m pytest *"
+                        "dotenv run -- pytest *" "dotenv run -- .venv/bin/pytest *"
+                        "ruff *" ".venv/bin/ruff *" "sqlfluff *" ".venv/bin/sqlfluff *"
+                        "ty *" ".venv/bin/ty *"))))
     ;; ("~/projects/my-node-app/"
     ;;  (allow (execute . ("npm test" "npm run lint" "npx tsc *"))
     ;;         (fetch . ("https://registry.npmjs.org/*"))))
