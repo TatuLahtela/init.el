@@ -211,18 +211,52 @@ cannot grant itself permissions.")
   "[ \t]*[0-9]*>>?[ \t]*/dev/null\\|[ \t]*[0-9]*>&[0-9]"
   "Redirections that cannot write files: to /dev/null or between fds.")
 
+(defconst my-agent-perm--file-redir-re
+  "\\(?:&\\|[0-9]*\\)>>?|?[ \t]*\\([^][ \t\n;&|<>(){}*?$`]+\\)"
+  "An output redirection to a file; group 1 is the target.
+Match it against a command whose quoted strings are masked, so quoted
+targets count as one word.  Targets with globs, braces or `$' don't match
+and stay unsafe.")
+
+(defun my-agent-perm--normalize-redirs (command)
+  "Turn unquoted `&>' in COMMAND into ` >' so splitting on `&' keeps it."
+  (let ((masked (my-agent-perm--mask command my-agent-perm--quoted-re))
+        (out (copy-sequence command))
+        (pos 0))
+    (while (string-match "&>" masked pos)
+      (aset out (match-beginning 0) ?\s)
+      (setq pos (match-end 0)))
+    out))
+
+(defun my-agent-perm--extract-redirects (cmd)
+  "Split CMD into (COMMAND-WITHOUT-FILE-REDIRECTS . TARGET-TOKENS)."
+  (let ((masked (my-agent-perm--mask cmd my-agent-perm--quoted-re))
+        (pos 0) (last 0) pieces targets)
+    (while (string-match my-agent-perm--file-redir-re masked pos)
+      (push (substring cmd last (match-beginning 0)) pieces)
+      (push (substring cmd (match-beginning 1) (match-end 1)) targets)
+      (setq last (match-end 0) pos (match-end 0)))
+    (push (substring cmd last) pieces)
+    (cons (string-trim (apply #'concat (nreverse pieces)))
+          (nreverse targets))))
+
 (defun my-agent-perm--unsafe-p (command)
   "Non-nil if COMMAND has constructs the pattern matcher cannot vet.
 That is: expansion/substitution ($, backticks, <(...), >(...)) outside
-single quotes, file redirections other than to /dev/null or between fds,
+single quotes, except the numeric specials $? $$ $#; input redirections;
+output redirections to anything but a plain file name (those targets are
+checked against `write' patterns by `my-agent-perm--execute-allowed-p');
 and flags that make read-only tools write or run programs."
   (let* ((stripped (my-agent-perm--strip-heredocs command))
-         (no-single (my-agent-perm--mask stripped "'[^']*'"))
+         (no-single (replace-regexp-in-string
+                     "\\$[?$#]" "" (my-agent-perm--mask stripped "'[^']*'")))
          (no-quotes (my-agent-perm--mask stripped my-agent-perm--quoted-re))
          (no-safe-redirs
           (replace-regexp-in-string
            "<<-?[ \t]*['\"]?[A-Za-z_][A-Za-z0-9_]*['\"]?" ""
-           (replace-regexp-in-string my-agent-perm--safe-redir-re "" no-quotes))))
+           (replace-regexp-in-string
+            my-agent-perm--file-redir-re ""
+            (replace-regexp-in-string my-agent-perm--safe-redir-re "" no-quotes)))))
     (or (string-match-p "[$`]\\|[<>](" no-single)
         (string-match-p "[<>]" no-safe-redirs)
         (string-match-p "\\(?:^\\|[[:space:]]\\)--\\(?:output\\|pre\\|ext-diff\\)\\b" no-quotes))))
@@ -499,17 +533,21 @@ DIR is where relative files resolve."
         (dir cwd))
     (and (not (my-agent-perm--unsafe-p command))
          (seq-every-p
-          (lambda (cmd)
-            (if (string-match "\\`cd\\(?:[ \t]+\\(\\S-+\\)\\)?[ \t]*\\'" cmd)
-                (let ((target (expand-file-name (or (match-string 1 cmd) "~") dir)))
-                  (when (my-agent-perm--path-match-p target path-patterns cwd)
-                    (setq dir target)))
-              (and (my-agent-perm--sub-command-allowed-p cmd permissions)
-                   (my-agent-perm--writes-ok-p cmd dir permissions cwd)
-                   (seq-every-p (lambda (p) (my-agent-perm--path-match-p p path-patterns cwd))
-                                (my-agent-perm--command-paths cmd dir)))))
+          (lambda (sub)
+            (pcase-let ((`(,cmd . ,redir-targets) (my-agent-perm--extract-redirects sub)))
+              (and
+               (my-agent-perm--write-targets-ok-p redir-targets dir permissions cwd)
+               (if (string-match "\\`cd\\(?:[ \t]+\\(\\S-+\\)\\)?[ \t]*\\'" cmd)
+                   (let ((target (expand-file-name (or (match-string 1 cmd) "~") dir)))
+                     (when (my-agent-perm--path-match-p target path-patterns cwd)
+                       (setq dir target)))
+                 (and (my-agent-perm--sub-command-allowed-p cmd permissions)
+                      (my-agent-perm--writes-ok-p cmd dir permissions cwd)
+                      (seq-every-p (lambda (p) (my-agent-perm--path-match-p p path-patterns cwd))
+                                   (my-agent-perm--command-paths cmd dir)))))))
           (my-agent-perm--split
-           (replace-regexp-in-string my-agent-perm--safe-redir-re "" command))))))
+           (my-agent-perm--normalize-redirs
+            (replace-regexp-in-string my-agent-perm--safe-redir-re "" command)))))))
 
 (defun my-agent-perm--deny-p (kind subject permissions cwd)
   "Non-nil if a KIND request on SUBJECT matches a deny pattern."
