@@ -10,8 +10,9 @@
 ;;   - matches on the tool call's rawInput (command / file_path / url) when
 ;;     present, falling back to parsing the title
 ;;   - strict default policy: read-only commands only, no `execute "*"'
-;;   - commands with substitution ($, `...`, <(...)), redirections or
-;;     write-capable flags are never auto-allowed
+;;   - commands with substitution ($, `...`, <(...)) or write-capable
+;;     flags are never auto-allowed ($? $$ $# are fine); output redirects
+;;     (> >> 2> &>) are allowed only into write-allowed paths
 ;;   - any token that looks like a path (contains `/') is checked, and `cd'
 ;;     inside a compound command moves the directory paths are resolved in
 ;;   - notifications use `say' on macOS, spd-say / espeak-ng / espeak on Linux
@@ -249,7 +250,7 @@ checked against `write' patterns by `my-agent-perm--execute-allowed-p');
 and flags that make read-only tools write or run programs."
   (let* ((stripped (my-agent-perm--strip-heredocs command))
          (no-single (replace-regexp-in-string
-                     "\\$[?$#]" "" (my-agent-perm--mask stripped "'[^']*'")))
+                     "\\$[?$#]\\([^(]\\|\\'\\)" "\\1" (my-agent-perm--mask stripped "'[^']*'")))
          (no-quotes (my-agent-perm--mask stripped my-agent-perm--quoted-re))
          (no-safe-redirs
           (replace-regexp-in-string
